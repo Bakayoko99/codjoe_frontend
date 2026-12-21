@@ -48,13 +48,12 @@ const Orders = () => {
                     });
                     
                     setOrders(ordersWithProductDetails);
-                    console.log('User orders loaded with product details:', ordersWithProductDetails);
                 } else {
                     setOrders([]);
                 }
 
             } catch (error) {
-                console.error('Error loading orders:', error);
+                console.error('Error loading orders:', error.message);
             } finally {
                 setIsLoading(false);
             }
@@ -94,6 +93,13 @@ const Orders = () => {
             cancelled: 'Annulée'
         };
         return labels[status] || status;
+    };
+
+    // Paiement pas encore confirmé par Stripe, ou refusé : affiché à côté du statut de la commande
+    const PAYMENT_BADGES = {
+        pending: { label: 'PAIEMENT EN ATTENTE', className: 'bg-orange-100 text-orange-800 border-orange-300' },
+        failed: { label: 'PAIEMENT REFUSÉ', className: 'bg-red-100 text-red-800 border-red-300' },
+        refunded: { label: 'REMBOURSÉE', className: 'bg-gray-100 text-gray-800 border-gray-300' }
     };
 
     const formatDate = (dateString) => {
@@ -183,13 +189,18 @@ const Orders = () => {
                                     <div className='bg-gradient-to-r from-gray-50 to-white p-6 border-b border-gray-200'>
                                         <div className='flex flex-wrap justify-between items-start gap-4'>
                                             <div>
-                                                <div className='flex items-center gap-3 mb-2'>
+                                                <div className='flex flex-wrap items-center gap-3 mb-2'>
                                                     <h3 className='text-xl font-bold text-gray-900'>
                                                         Commande n°{order.orderNumber}
                                                     </h3>
                                                     <span className={`px-3 py-1 rounded-full text-xs font-semibold border ${getStatusColor(order.status)}`}>
                                                         {getStatusIcon(order.status)} {getStatusLabel(order.status).toUpperCase()}
                                                     </span>
+                                                    {PAYMENT_BADGES[order.paymentStatus] && (
+                                                        <span className={`px-3 py-1 rounded-full text-xs font-semibold border ${PAYMENT_BADGES[order.paymentStatus].className}`}>
+                                                            {PAYMENT_BADGES[order.paymentStatus].label}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <p className='text-sm text-gray-600'>
                                                     Passée le {formatDate(order.createdAt)}

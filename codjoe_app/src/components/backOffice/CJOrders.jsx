@@ -20,6 +20,13 @@ const STATUS_COLORS = {
     cancelled: 'bg-red-100 text-red-800'
 };
 
+// Commandes dont le paiement n'est pas (ou plus) confirmé par Stripe
+const PAYMENT_BADGES = {
+    pending: { label: 'Paiement en attente', className: 'bg-orange-100 text-orange-800' },
+    failed: { label: 'Paiement refusé', className: 'bg-red-100 text-red-800' },
+    refunded: { label: 'Remboursée', className: 'bg-gray-100 text-gray-800' }
+};
+
 const CJOrders = () => {
     const { fetchAllOrders, changeOrderStatus, showAlert } = useCodjoeData();
 
@@ -35,7 +42,7 @@ const CJOrders = () => {
             const data = await fetchAllOrders();
             setOrders(data);
         } catch (error) {
-            console.error('Erreur lors du chargement des commandes:', error);
+            console.error('Erreur lors du chargement des commandes:', error.message);
             showAlert('Impossible de charger les commandes.', 'error');
         } finally {
             setIsLoading(false);
@@ -67,8 +74,9 @@ const CJOrders = () => {
         return matchesSearch && matchesStatus;
     });
 
+    // Seules les commandes dont le paiement est confirmé par Stripe comptent dans le chiffre d'affaires
     const totalRevenue = orders
-        .filter((o) => o.status !== 'cancelled')
+        .filter((o) => o.paymentStatus === 'completed' && o.status !== 'cancelled')
         .reduce((sum, o) => sum + (parseFloat(o.total) || 0), 0);
 
     return (
@@ -145,6 +153,11 @@ const CJOrders = () => {
                                             </td>
                                             <td className='px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900'>
                                                 €{(parseFloat(order.total) || 0).toFixed(2)}
+                                                {PAYMENT_BADGES[order.paymentStatus] && (
+                                                    <span className={`ml-2 px-2 py-0.5 rounded-full text-xs font-medium ${PAYMENT_BADGES[order.paymentStatus].className}`}>
+                                                        {PAYMENT_BADGES[order.paymentStatus].label}
+                                                    </span>
+                                                )}
                                             </td>
                                             <td className='px-6 py-4 whitespace-nowrap'>
                                                 <select

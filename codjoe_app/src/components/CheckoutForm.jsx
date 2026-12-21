@@ -1,16 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useStripe, useElements, PaymentElement } from '@stripe/react-stripe-js';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCodjoeData } from '../context/CodjoeContext';
 import { useNavigate } from 'react-router-dom';
 
-const CheckoutForm = () => {
+// paymentIntentId : paiement préparé par le serveur (page Payment)
+// onCheckoutUpdate : met à jour le récapitulatif affiché si le panier a changé entre-temps
+const CheckoutForm = ({ paymentIntentId, onCheckoutUpdate }) => {
 
     const stripe = useStripe();
     const elements = useElements();
     const navigate = useNavigate()
 
-    const { createPaymentIntent, clientSecret, createOrder, userCart } = useCodjoeData()
+    const { createOrder } = useCodjoeData()
 
     const [message, setMessage] = useState(null);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -55,12 +57,42 @@ const CheckoutForm = () => {
         setIsProcessing(true);
         setMessage(null);
         setShowError(false);
+        setShowSuccess(false);
 
         try {
+            // 1. Enregistrer la commande : le serveur recalcule les articles et le montant à partir du panier
+            let orderResponse;
+            try {
+                orderResponse = await createOrder(paymentIntentId, shippingAddress);
+            } catch (orderError) {
+                const data = orderError.response?.data;
+                setMessage(data?.message || data?.errors?.[0]?.msg || "Impossible d'enregistrer votre commande. Veuillez réessayer.");
+                setShowError(true);
+                return;
+            }
+
+            const { order, amountUpdated } = orderResponse;
+
+            // 2. Le panier a changé depuis l'ouverture de la page : afficher le nouveau total avant de payer
+            if (amountUpdated) {
+                await elements.fetchUpdates();
+                onCheckoutUpdate({
+                    items: order.items,
+                    subtotal: order.subtotal,
+                    shippingFee: order.shippingFee,
+                    total: order.total
+                });
+                setMessage(`Votre panier a changé : le nouveau total est de €${order.total.toFixed(2)}. Vérifiez le récapitulatif puis cliquez à nouveau sur « Payer maintenant ».`);
+                return;
+            }
+
+            // 3. Confirmer le paiement auprès de Stripe. La commande est validée côté serveur
+            //    par le webhook Stripe, jamais par le navigateur.
+            const confirmationPath = `/succesfulPay?order=${order._id}`;
             const { error, paymentIntent } = await stripe.confirmPayment({
                 elements,
                 confirmParams: {
-                    return_url: `${window.location.origin}/succesfulPay`
+                    return_url: `${window.location.origin}${confirmationPath}`
                 },
                 redirect: "if_required"
             });
@@ -68,31 +100,21 @@ const CheckoutForm = () => {
             if (error) {
                 setMessage(error.message || 'Le paiement a échoué. Veuillez réessayer.');
                 setShowError(true);
-                console.error('Payment error:', error.message);
-            } else if (paymentIntent && paymentIntent.status === "succeeded") {
-                // Créer la commande après paiement réussi avec l'adresse de livraison
-                try {
-                    await createOrder(paymentIntent.id, shippingAddress);
-                    setMessage("Paiement réussi ! Création de votre commande...");
-                    setShowSuccess(true);
-                    setTimeout(() => {
-                        navigate('/succesfulPay');
-                    }, 1500);
-                } catch (orderError) {
-                    console.error('Error creating order:', orderError);
-                    setMessage("Le paiement a réussi mais la création de la commande a échoué. Veuillez contacter le support.");
-                    setShowError(true);
-                }
+            } else if (paymentIntent && ['succeeded', 'processing'].includes(paymentIntent.status)) {
+                setMessage("Paiement transmis ! Confirmation de votre commande...");
+                setShowSuccess(true);
+                setTimeout(() => {
+                    navigate(confirmationPath);
+                }, 1500);
             } else if (paymentIntent) {
                 setMessage(`Statut du paiement : ${paymentIntent.status}`);
                 setShowError(true);
-                console.log('Payment status:', paymentIntent.status);
             } else {
                 setMessage("Statut de paiement inattendu. Veuillez contacter le support.");
                 setShowError(true);
             }
         } catch (err) {
-            console.error('Payment exception:', err);
+            console.error('Payment exception:', err.message);
             setMessage('Une erreur inattendue est survenue. Veuillez réessayer.');
             setShowError(true);
         } finally {

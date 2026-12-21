@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements } from '@stripe/react-stripe-js';
 import { motion } from 'framer-motion';
@@ -10,34 +10,37 @@ const stripePromise = loadStripe(import.meta.env.VITE_REACT_APP_STRIPE_PUBLIC_KE
 
 const Payment = () => {
 
-    const { createPaymentIntent, clientSecret, cartSubtotal, userCart } = useCodjoeData()
-    const [clientKey, setClientKey] = useState('');
+    const { startCheckout, userCart, userID } = useCodjoeData()
+    // Récapitulatif renvoyé par le serveur : c'est lui qui calcule le montant à payer
+    const [checkout, setCheckout] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState(null);
 
     useEffect(() => {
+        // userID est renseigné par le contexte à partir du token, après le premier rendu
+        if (!userID) return;
+        let cancelled = false;
+
         const initPayment = async () => {
             try {
                 setIsLoading(true);
-                await createPaymentIntent();
-                console.log('Payment Intent created:', clientSecret);
+                setError(null);
+                const data = await startCheckout();
+                if (!cancelled) setCheckout(data);
             } catch (err) {
-                console.error('Error creating payment intent:', err);
-                setError("Impossible d'initialiser le paiement. Veuillez réessayer.");
+                if (!cancelled) {
+                    setError(err.response?.data?.message || "Impossible d'initialiser le paiement. Veuillez réessayer.");
+                }
             } finally {
-                setIsLoading(false);
+                if (!cancelled) setIsLoading(false);
             }
         };
-        
-        initPayment();
-    }, []);
 
-    useEffect(() => {
-        if (clientSecret?.clientSecret) {
-            setClientKey(clientSecret.clientSecret);
-            console.log('Client secret set:', typeof clientSecret.clientSecret);
-        }
-    }, [clientSecret]);
+        initPayment();
+        return () => { cancelled = true; };
+        // startCheckout est recréée à chaque rendu du contexte : on ne prépare un paiement que si l'utilisateur change
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [userID]);
 
     const appearance = {
         theme: 'flat',
@@ -63,24 +66,23 @@ const Payment = () => {
     }
 
     const stripeOptions = {
-        clientSecret: clientKey,
+        clientSecret: checkout?.clientSecret,
         appearance,
     }
 
-    // Calculer le total
-    const getValidCart = () => {
-        if (!userCart) return [];
-        if (Array.isArray(userCart)) return userCart;
-        try {
-            return JSON.parse(userCart);
-        } catch (e) {
-            return [];
-        }
+    const formatPrice = (amount) => (Number(amount) || 0).toFixed(2);
+
+    // Le serveur ne renvoie pas les images : on reprend celles du panier affiché
+    const imageFor = (item) => {
+        const cart = Array.isArray(userCart) ? userCart : [];
+        return cart.find((cartItem) =>
+            String(cartItem.id) === String(item.productId) &&
+            String(cartItem.size).toUpperCase() === String(item.size).toUpperCase()
+        )?.mainImg;
     };
 
-    const validCart = getValidCart();
-    const shippingFee = validCart.length > 0 ? 5.99 : 0;
-    const total = validCart.length > 0 ? (parseFloat(cartSubtotal) + shippingFee).toFixed(2) : 0;
+    // Appelé par le formulaire si le panier a changé : le nouveau total est affiché avant de payer
+    const updateCheckout = (summary) => setCheckout((previous) => ({ ...previous, ...summary }));
 
     return (
         <>
@@ -126,7 +128,7 @@ const Payment = () => {
                             Réessayer
                         </button>
                     </motion.div>
-                ) : (
+                ) : checkout && (
                     <div className='grid grid-cols-1 lg:grid-cols-3 gap-8'>
                         {/* Formulaire de paiement */}
                         <motion.div
@@ -137,11 +139,12 @@ const Payment = () => {
                         >
                             <div className='bg-white rounded-2xl shadow-xl p-6 sm:p-8'>
                                 <h2 className='text-2xl font-bold text-gray-900 mb-6'>Détails du paiement</h2>
-                                {stripePromise && clientKey && (
-                                    <Elements stripe={stripePromise} options={stripeOptions}>
-                                        <CheckoutForm />
-                                    </Elements>
-                                )}
+                                <Elements stripe={stripePromise} options={stripeOptions}>
+                                    <CheckoutForm
+                                        paymentIntentId={checkout.paymentIntentId}
+                                        onCheckoutUpdate={updateCheckout}
+                                    />
+                                </Elements>
                             </div>
                         </motion.div>
 
@@ -157,21 +160,21 @@ const Payment = () => {
                                 
                                 {/* Liste des produits */}
                                 <div className='space-y-3 mb-6 max-h-60 overflow-y-auto'>
-                                    {validCart.map((item, index) => (
-                                        <div key={index} className='flex gap-3 pb-3 border-b border-gray-100 last:border-0'>
-                                            {item.mainImg && (
+                                    {checkout.items.map((item) => (
+                                        <div key={`${item.productId}-${item.size}`} className='flex gap-3 pb-3 border-b border-gray-100 last:border-0'>
+                                            {imageFor(item) && (
                                                 <img 
-                                                    src={item.mainImg} 
-                                                    alt={item.name}
+                                                    src={imageFor(item)}
+                                                    alt={item.productName}
                                                     className='w-16 h-16 object-cover rounded-lg'
                                                 />
                                             )}
                                             <div className='flex-1 min-w-0'>
-                                                <p className='font-semibold text-sm text-gray-900 truncate'>{item.name}</p>
+                                                <p className='font-semibold text-sm text-gray-900 truncate'>{item.productName}</p>
                                                 <p className='text-xs text-gray-500'>Taille : {item.size}</p>
                                                 <p className='text-xs text-gray-500'>Qté : {item.quantity}</p>
                                             </div>
-                                            <p className='font-semibold text-sm text-gray-900'>€{item.price}</p>
+                                            <p className='font-semibold text-sm text-gray-900'>€{formatPrice(item.productPrice)}</p>
                                         </div>
                                     ))}
                                 </div>
@@ -180,19 +183,19 @@ const Payment = () => {
                                 <div className='space-y-3 pt-4 border-t-2 border-gray-200'>
                                     <div className='flex justify-between text-gray-700'>
                                         <span>Sous-total</span>
-                                        <span className='font-semibold'>€{cartSubtotal > 0 ? cartSubtotal : 0}</span>
+                                        <span className='font-semibold'>€{formatPrice(checkout.subtotal)}</span>
                                     </div>
 
                                     <div className='flex justify-between text-gray-700'>
                                         <span>Livraison</span>
-                                        <span className='font-semibold'>€{shippingFee.toFixed(2)}</span>
+                                        <span className='font-semibold'>€{formatPrice(checkout.shippingFee)}</span>
                                     </div>
 
                                     <div className='h-px bg-gray-200' />
 
                                     <div className='flex justify-between text-lg font-bold text-gray-900'>
                                         <span>Total</span>
-                                        <span className='text-[#C29F75]'>€{total}</span>
+                                        <span className='text-[#C29F75]'>€{formatPrice(checkout.total)}</span>
                                     </div>
                                 </div>
 

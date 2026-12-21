@@ -16,8 +16,9 @@ const CJStats = () => {
         const fetchStats = async () => {
             try {
                 const [users, orders] = await Promise.all([fetchAllUsers(), fetchAllOrders()]);
+                // Seules les commandes dont le paiement est confirmé par Stripe comptent dans le chiffre d'affaires
                 const totalRevenue = orders
-                    .filter((o) => o.status !== 'cancelled')
+                    .filter((o) => o.paymentStatus === 'completed' && o.status !== 'cancelled')
                     .reduce((sum, o) => sum + (parseFloat(o.total) || 0), 0);
 
                 setStats({
@@ -28,7 +29,7 @@ const CJStats = () => {
                 });
                 setLoading(false);
             } catch (error) {
-                console.error('Error fetching stats:', error);
+                console.error('Error fetching stats:', error.message);
                 setLoading(false);
             }
         };
