@@ -72,25 +72,22 @@ export const CodjoeProvider = ({ children, initialValue }) => {
 
     //* payment states
     // const [sPublicKey, setSPublicKey] = useState(null);
-    const [clientSecret, setClientSecret] = useState('');
 
 
     const loginRes = async (userData) => {
         try {
             const res = await axios.post(`${backUrl}/api/auth/login`, userData)
 
-            console.log('logTTT ', res);
-
             if (res?.status == 200) {
                 setIsLoggedIn(true);
                 setLoginSucess(true)
                 setUser(res.data.token)
-                console.log('storage data: ', localStorage.getItem('codjoe-user'));
                 showAlert('Connexion réussie ! Bon retour parmi nous.', 'success');
                 setTimeout(() => navigate('/'), 1000);
             }
         } catch (error) {
-            console.error('Login error:', error);
+            // Uniquement le message : l'objet d'erreur axios contient la requête, donc le mot de passe
+            console.error('Login error:', error.message);
 
             if (error.response) {
                 const errorMsg = error.response.data?.msg || error.response.data?.message || 'Échec de la connexion';
@@ -120,10 +117,9 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                 setIsSignup(true);
                 showAlert('Compte créé avec succès ! Vous pouvez maintenant vous connecter.', 'success');
                 setTimeout(() => navigate('/login'), 1500);
-                console.log('signup response', res.data);
             }
         } catch (error) {
-            console.error('Signup error:', error);
+            console.error('Signup error:', error.message);
 
             if (error.response) {
                 const fieldErrors = error.response.data?.errors;
@@ -201,8 +197,6 @@ export const CodjoeProvider = ({ children, initialValue }) => {
     };
 
     useEffect(() => {
-        console.log('userLoginData', userLoginData);
-
         for (let key in userLoginData) {
             if (userLoginData[key] === '') {
                 console.log('empty field');
@@ -215,8 +209,6 @@ export const CodjoeProvider = ({ children, initialValue }) => {
     }, [userLoginData]);
 
     useEffect(() => {
-        console.log('userSignupData', userSignupData);
-
         for (let key in userSignupData) {
             if (userSignupData[key] === '') {
                 console.log('empty field');
@@ -333,7 +325,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                 setUserCart([...validProducts])
             }
         } catch (error) {
-            console.error('Error in getUserCart:', error);
+            console.error('Error in getUserCart:', error.message);
             setUserCart([])
         }
 
@@ -361,7 +353,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                     navigate('/cart')
                 }
             } catch (error) {
-                console.error('Error adding product to cart:', error);
+                console.error('Error adding product to cart:', error.message);
                 // En cas d'erreur, essayer quand même de recharger le panier
                 await getUserCart(userID)
             }
@@ -390,7 +382,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                     console.log('Cart reloaded after removal')
                 }
             } catch (error) {
-                console.error('Error removing product:', error)
+                console.error('Error removing product:', error.message)
                 throw error
             }
         }
@@ -418,7 +410,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                     console.log('Cart reloaded after quantity update')
                 }
             } catch (error) {
-                console.error('Error updating quantity:', error)
+                console.error('Error updating quantity:', error.message)
                 throw error
             }
         }
@@ -447,64 +439,35 @@ export const CodjoeProvider = ({ children, initialValue }) => {
                 }
                 return res
             } catch (error) {
-                console.error('Error updating size:', error)
+                console.error('Error updating size:', error.message)
                 throw error
             }
         }
     }
 
-    // Créer une commande après paiement réussi
-    const createOrder = async (paymentIntentId, shippingAddress = null) => {
-        console.log('Creating order after payment:', paymentIntentId);
+    //* Paiement — les montants sont toujours calculés par le serveur à partir du panier en base
 
-        if (!userCart || userCart.length === 0) {
-            throw new Error('Cart is empty');
-        }
+    // Prépare le paiement : renvoie le clientSecret Stripe et le récapitulatif calculé par le serveur
+    const startCheckout = async () => {
+        const res = await axios.post(`${backUrl}/api/users/${userID}/checkout`, {}, authHeader());
+        return res.data;
+    };
 
-        try {
-            // Préparer les items de la commande
-            const items = userCart.map(item => ({
-                productId: item.id,
-                productName: item.name,
-                productPrice: parseFloat(item.price),
-                size: item.size,
-                quantity: item.quantity,
-                subtotal: parseFloat(item.price) * item.quantity
-            }));
+    // Enregistre la commande juste avant la confirmation du paiement. Seuls l'identifiant du
+    // paiement et l'adresse sont envoyés : le serveur recalcule les articles et les montants,
+    // et la commande n'est validée qu'à la réception du webhook Stripe.
+    const createOrder = async (paymentIntentId, shippingAddress) => {
+        const res = await axios.post(
+            `${backUrl}/api/users/${userID}/orders/create`,
+            { paymentIntentId, shippingAddress },
+            authHeader()
+        );
+        return res.data;
+    };
 
-            const subtotal = parseFloat(cartSubtotal);
-            const shippingFee = 5.99;
-            const total = subtotal + shippingFee;
-
-            const orderData = {
-                items,
-                subtotal,
-                shippingFee,
-                total,
-                paymentIntentId,
-                shippingAddress: shippingAddress || undefined
-            };
-
-            const res = await axios.post(
-                `${backUrl}/api/users/${userID}/orders/create`,
-                orderData,
-                {
-                    headers: {
-                        'Authorization': `Bearer ${user}`
-                    }
-                }
-            );
-
-            if (res.status === 201) {
-                console.log('Order created successfully:', res.data);
-                // Recharger le panier (qui devrait maintenant être vide)
-                await getUserCart(userID);
-                return res.data;
-            }
-        } catch (error) {
-            console.error('Error creating order:', error);
-            throw error;
-        }
+    const getOrderById = async (orderId) => {
+        const res = await axios.get(`${backUrl}/api/orders/${orderId}`, authHeader());
+        return res.data?.data;
     };
 
     // Récupérer les commandes de l'utilisateur
@@ -520,11 +483,10 @@ export const CodjoeProvider = ({ children, initialValue }) => {
             );
 
             if (res.status === 200) {
-                console.log('Orders fetched:', res.data);
                 return res.data;
             }
         } catch (error) {
-            console.error('Error fetching orders:', error);
+            console.error('Error fetching orders:', error.message);
             throw error;
         }
     };
@@ -540,7 +502,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
             )
 
             if (res.status === 200) {
-                console.log('new Product Added', res);
+                console.log('new Product Added');
 
             } else {
                 console.log('error product not added');
@@ -556,7 +518,7 @@ export const CodjoeProvider = ({ children, initialValue }) => {
         const res = await axios.delete(`${backUrl}/api/products/delete/${id}`, authHeader())
 
         if (res.status === 200) {
-            console.log('product deleted:', res);
+            console.log('product deleted');
 
         } else {
             console.log('not deleted');
@@ -588,28 +550,14 @@ export const CodjoeProvider = ({ children, initialValue }) => {
 
     // }
 
-    const createPaymentIntent = async () => {
-        const res = await axios.post(`${backUrl}/api/pay`)
-
-        console.log("context create pay", res.data);
-
-
-        setClientSecret(res.data)
-    }
-
+    // Sous-total affiché dans le panier, calculé en centimes pour ne perdre aucun centime
+    // (le montant réellement payé est recalculé par le serveur)
     useEffect(() => {
-        let subtotal = 0
-        if (userCart.length >= 1) {
-            userCart.forEach((elem) => {
-                subtotal = (parseInt(elem.price) * elem.quantity) + subtotal
-            })
-            console.log('Cart subtotal recalculated:', subtotal, 'for cart:', userCart)
-            setCartSubtotal(subtotal.toString())
-        } else {
-            console.log('Cart is empty, setting subtotal to 0')
-            setCartSubtotal('0')
-        }
-
+        const subtotalCents = userCart.reduce(
+            (sum, elem) => sum + (Math.round(parseFloat(elem.price) * 100) || 0) * elem.quantity,
+            0
+        )
+        setCartSubtotal((subtotalCents / 100).toFixed(2))
     }, [userCart]);
 
     useEffect(() => {
@@ -620,7 +568,6 @@ export const CodjoeProvider = ({ children, initialValue }) => {
             setUserRole(decodedToken.user.role)
             setIsLoggedIn(true)
             getUserCart(decodedToken.user.id)
-            console.log('user logged in new user state', decodedToken);
         } else {
             // Si pas de user, on est déconnecté
             setIsLoggedIn(false)
@@ -679,28 +626,6 @@ export const CodjoeProvider = ({ children, initialValue }) => {
 
         homeHeadLgData()
 
-        const token = localStorage.getItem('codjoe-user')
-        console.log('token decodeddd', token);
-        // if (token != null) {
-
-        //     const decodedToken = jwtDecode(token)
-        //     const currentDate = new Date()
-
-        //     if (decodedToken.exp * 1000 < currentDate.getTime()) {
-        console.log("Token expired.");
-        //         setIsLoggedIn(false)
-        //         setUserID('')
-        //     } else {
-        console.log("Valid token");
-        //         setIsLoggedIn(true)
-        //         setUserID(decodedToken.user.id)
-        //     }
-
-        // console.log('token decodeddd', decodedToken);
-        console.log('token user', userID);
-        // }
-
-
     }, []);
 
     const homeHeadLgData = () => {
@@ -750,9 +675,9 @@ export const CodjoeProvider = ({ children, initialValue }) => {
             setAddNewProduct,
             setDeleteProduct,
 
-            createPaymentIntent,
-            clientSecret,
+            startCheckout,
             createOrder,
+            getOrderById,
             getUserOrders,
 
             getMyProfile,

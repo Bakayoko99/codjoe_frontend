@@ -33,7 +33,7 @@ const Account = () => {
                     birthday: data.birthday ? data.birthday.slice(0, 10) : ''
                 });
             } catch (error) {
-                console.error('Erreur lors du chargement du profil:', error);
+                console.error('Erreur lors du chargement du profil:', error.message);
                 showAlert('Impossible de charger votre profil.', 'error');
             } finally {
                 setIsLoading(false);

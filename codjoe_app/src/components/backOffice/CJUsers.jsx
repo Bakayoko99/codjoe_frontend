@@ -21,7 +21,7 @@ const CJUsers = () => {
             const data = await fetchAllUsers();
             setUsers(data);
         } catch (error) {
-            console.error('Erreur lors du chargement des utilisateurs:', error);
+            console.error('Erreur lors du chargement des utilisateurs:', error.message);
             showAlert('Impossible de charger les utilisateurs.', 'error');
         } finally {
             setIsLoading(false);
